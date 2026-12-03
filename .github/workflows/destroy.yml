@@ -1,0 +1,45 @@
+name: Destruir Infraestrutura (Terraform)
+
+on:
+  workflow_dispatch:
+    inputs:
+      layer:
+        description: "Camada a destruir"
+        required: true
+        default: all
+        type: choice
+        options: [all, network, messaging, storage]
+  workflow_call:
+    inputs:
+      layer:
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  storage:
+    if: inputs.layer == 'all' || inputs.layer == 'storage'
+    uses: ./.github/workflows/terraform.yml
+    with:
+      layer: storage
+      action: destroy
+    secrets: inherit
+
+  messaging:
+    needs: storage
+    if: ${{ !failure() && !cancelled() && (inputs.layer == 'all' || inputs.layer == 'messaging') }}
+    uses: ./.github/workflows/terraform.yml
+    with:
+      layer: messaging
+      action: destroy
+    secrets: inherit
+
+  network:
+    if: inputs.layer == 'all' || inputs.layer == 'network'
+    uses: ./.github/workflows/terraform.yml
+    with:
+      layer: network
+      action: destroy
+    secrets: inherit

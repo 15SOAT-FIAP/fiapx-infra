@@ -1,0 +1,116 @@
+name: Terraform (reutilizável)
+
+# Passos comuns de apply e destroy de uma camada. Chamado por deploy.yml e destroy.yml
+on:
+  workflow_call:
+    inputs:
+      layer:
+        description: "Diretório da camada"
+        required: true
+        type: string
+      action:
+        description: "apply ou destroy"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  TERRAFORM_VERSION: 1.17.3
+
+jobs:
+  terraform:
+    name: ${{ inputs.action }} ${{ inputs.layer }}
+    runs-on: ubuntu-latest
+    environment: AWS_ACADEMY
+
+    concurrency:
+      group: tf-${{ inputs.layer }}
+      cancel-in-progress: false
+
+    defaults:
+      run:
+        working-directory: ${{ inputs.layer }}
+
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+        with:
+          repository: 15SOAT-FIAP/fiapx-infra
+          # Chamado por outro repositório, usa a main
+          ref: ${{ github.repository == '15SOAT-FIAP/fiapx-infra' && github.sha || 'main' }}
+
+      - name: Configurar Credenciais AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Verificar Bucket do Terraform State
+        id: state
+        working-directory: .
+        env:
+          BUCKET: fiapx-tfstate-${{ secrets.AWS_ACCOUNT_ID }}
+          ACTION: ${{ inputs.action }}
+        run: |
+          if aws s3api head-bucket --bucket "$BUCKET" 2>/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$ACTION" = "destroy" ]; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Bucket de state não existe, nada a destruir." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Camadas em paralelo podem tentar criar ao mesmo tempo
+          aws s3api create-bucket --bucket "$BUCKET" --region "$AWS_REGION" || aws s3api wait bucket-exists --bucket "$BUCKET"
+          aws s3api put-public-access-block --bucket "$BUCKET" \
+            --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+          aws s3api put-bucket-versioning --bucket "$BUCKET" --versioning-configuration Status=Enabled
+          echo "exists=true" >> "$GITHUB_OUTPUT"
+
+      - name: Terraform Init
+        if: steps.state.outputs.exists == 'true'
+        run: terraform init -input=false -backend-config="bucket=fiapx-tfstate-${{ secrets.AWS_ACCOUNT_ID }}"
+
+      - name: Terraform Apply
+        if: steps.state.outputs.exists == 'true' && inputs.action == 'apply'
+        run: |
+          terraform plan -input=false -no-color -out=tfplan
+          {
+            echo "### Plano da camada ${{ inputs.layer }}"
+            echo '```terraform'
+            terraform show -no-color tfplan
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          terraform apply -input=false tfplan
+
+      # A stack do CloudFormation só apaga bucket vazio
+      - name: Esvaziar Bucket de Vídeos
+        if: steps.state.outputs.exists == 'true' && inputs.action == 'destroy' && inputs.layer == 'storage'
+        working-directory: .
+        env:
+          BUCKET: fiapx-videos-${{ secrets.AWS_ACCOUNT_ID }}
+        run: |
+          if aws s3api head-bucket --bucket "$BUCKET" 2>/dev/null; then
+            aws s3 rm "s3://$BUCKET" --recursive --only-show-errors
+          fi
+
+      - name: Terraform Destroy
+        if: steps.state.outputs.exists == 'true' && inputs.action == 'destroy'
+        run: |
+          # Com o state vazio o destroy termina com sucesso sem fazer nada
+          terraform destroy -input=false -auto-approve
+          echo "### Camada ${{ inputs.layer }} destruída" >> "$GITHUB_STEP_SUMMARY"

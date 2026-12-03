@@ -1,0 +1,46 @@
+name: Deploy Infraestrutura (Terraform)
+
+on:
+  workflow_dispatch:
+    inputs:
+      layer:
+        description: "Camada a provisionar"
+        required: true
+        default: all
+        type: choice
+        options: [all, network, messaging, storage]
+  workflow_call:
+    inputs:
+      layer:
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  network:
+    if: inputs.layer == 'all' || inputs.layer == 'network'
+    uses: ./.github/workflows/terraform.yml
+    with:
+      layer: network
+      action: apply
+    secrets: inherit
+
+  messaging:
+    if: inputs.layer == 'all' || inputs.layer == 'messaging'
+    uses: ./.github/workflows/terraform.yml
+    with:
+      layer: messaging
+      action: apply
+    secrets: inherit
+
+  # O S3 valida a fila ao configurar a notificação, então ela precisa existir
+  storage:
+    needs: messaging
+    if: ${{ !failure() && !cancelled() && (inputs.layer == 'all' || inputs.layer == 'storage') }}
+    uses: ./.github/workflows/terraform.yml
+    with:
+      layer: storage
+      action: apply
+    secrets: inherit

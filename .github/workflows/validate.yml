@@ -1,0 +1,59 @@
+name: Validar Terraform
+
+# Não usa credenciais da AWS: roda mesmo com a sessão do Academy expirada
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  TERRAFORM_VERSION: 1.17.3
+
+jobs:
+  fmt:
+    name: Terraform Format
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Terraform Format
+        run: terraform fmt -check -recursive -diff
+
+  validate:
+    name: Validar ${{ matrix.layer }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        layer: [network, messaging, storage]
+
+    defaults:
+      run:
+        working-directory: ${{ matrix.layer }}
+
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Terraform Validate
+        run: |
+          terraform init -input=false -backend=false
+          terraform validate
+
+      - name: Terraform Test
+        run: terraform test
