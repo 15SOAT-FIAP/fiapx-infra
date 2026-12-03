@@ -1,0 +1,48 @@
+name: Notify Discord on PR
+
+on:
+  pull_request:
+    types: [opened, reopened, closed]
+
+permissions: {}
+
+jobs:
+  notify:
+    # PRs de fork não recebem secrets
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Discord notification
+        # Dados do PR entram por variáveis de ambiente, nunca interpolados no script
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          ACTION: ${{ github.event.action }}
+          MERGED: ${{ github.event.pull_request.merged }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          if [ "$ACTION" = "opened" ] || [ "$ACTION" = "reopened" ]; then
+            TITLE="🔔 Pull Request Aberto"
+            COLOR=3447003
+          elif [ "$MERGED" = "true" ]; then
+            TITLE="✅ Pull Request Merged"
+            COLOR=3066993
+          else
+            TITLE="❌ Pull Request Closed"
+            COLOR=15158332
+          fi
+
+          jq -n \
+            --arg title "$TITLE" --argjson color "$COLOR" \
+            --arg description "**[$PR_TITLE]($PR_URL)**" \
+            --arg repo "$REPOSITORY" --arg branch "\`$HEAD_REF\` → \`$BASE_REF\`" --arg author "$AUTHOR" \
+            '{allowed_mentions: {parse: []}, embeds: [{title: $title, description: $description, color: $color, fields: [
+              {name: "Repositório", value: $repo, inline: true},
+              {name: "Branch", value: $branch, inline: true},
+              {name: "Autor", value: $author, inline: true}
+            ]}]}' |
+          curl --fail -H "Content-Type: application/json" -X POST -d @- "$DISCORD_WEBHOOK_URL"

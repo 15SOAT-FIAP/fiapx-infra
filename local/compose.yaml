@@ -1,0 +1,18 @@
+# S3 e SQS locais, com os mesmos nomes e eventos da AWS, para desenvolver os
+# microsserviços sem depender de uma sessão do AWS Academy
+services:
+  localstack:
+    image: localstack/localstack:4.13.1
+    container_name: fiapx-localstack
+    ports:
+      - "127.0.0.1:4566:4566"
+    environment:
+      - SERVICES=s3,sqs
+      - AWS_DEFAULT_REGION=us-east-1
+    volumes:
+      - "./init:/etc/localstack/init/ready.d"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s localhost:4566/_localstack/init/ready | grep -q '\"completed\": true'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
