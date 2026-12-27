@@ -23,6 +23,7 @@ As camadas se ligam por nomes e tags, descritos em
   A stack só apaga o bucket vazio: antes de um `destroy` local, rode
   `aws s3 rm s3://fiapx-videos-<account_id> --recursive`. O `destroy.yml` já faz isso.
 - O envio de e-mail pelo SES é negado para a `LabRole` (`ses:SendEmail` e `ses:SendRawEmail`).
+  Por isso a API notifica pelo Resend ([ADR-0001](https://github.com/15SOAT-FIAP/ms-fiapx-video-api/blob/main/docs/adr/0001-usar-o-resend-para-notificar-o-cliente.md)).
 
 ## Fluxo do upload
 
@@ -32,6 +33,7 @@ flowchart LR
     S3 -->|ObjectCreated| Q1[fiapx-video-uploaded]
     Q1 --> P[ms-fiapx-video-processor]
     Q1 -.3 falhas.-> D1[DLQ]
+    D1 --> A
     P -->|results/| S3
     P --> Q2[fiapx-video-status]
     Q2 --> A[ms-fiapx-video-api]
